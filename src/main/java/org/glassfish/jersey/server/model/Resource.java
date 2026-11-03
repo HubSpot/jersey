@@ -796,23 +796,58 @@ public final class Resource implements Routed, ResourceModelComponent {
      */
     public static Resource from(final Class<?> resourceClass, final boolean disableValidation) {
         final IntrospectionCache cache = INTROSPECTIONS.get(resourceClass);
-        final Object cached = cache.get(disableValidation);
+        // The flag only gates the non-public-method warnings, so a clean validated model also serves flag=true.
+        Object cached = cache.validated;
+        if (cached == null && disableValidation) {
+            cached = cache.unvalidated;
+        }
         if (cached != null) {
             return cached == NOT_A_RESOURCE ? null : (Resource) cached;
         }
         return Errors.processWithException(new Producer<Resource>() {
             @Override
             public Resource call() {
-                final int issuesBefore = Errors.getErrorMessages().size();
-                final Builder builder = new IntrospectionModeller(resourceClass, disableValidation).createResourceBuilder();
-                final Resource resource = builder.isEmpty() ? null : builder.build();
+                if (disableValidation) {
+                    // Try the validated pass so flag=false callers can reuse it; its issues must not reach a
+                    // flag=true caller, so they are discarded and this call falls back to the unvalidated pass.
+                    Errors.mark();
+                    boolean marked = true;
+                    try {
+                        final int issuesBefore = Errors.getErrorMessages().size();
+                        final Resource resource = introspect(resourceClass, false);
+                        if (Errors.getErrorMessages().size() == issuesBefore) {
+                            cache.validated = resource == null ? NOT_A_RESOURCE : resource;
+                            Errors.unmark();
+                            marked = false;
+                            return resource;
+                        }
+                    } catch (final RuntimeException ignored) {
+                        // The unvalidated pass below reproduces the original failure for this caller.
+                    } finally {
+                        if (marked) {
+                            Errors.reset();
+                        }
+                    }
+                }
                 // Only clean introspections are reused, so every caller still sees each issue (warnings included).
+                final int issuesBefore = Errors.getErrorMessages().size();
+                final Resource resource = introspect(resourceClass, disableValidation);
                 if (Errors.getErrorMessages().size() == issuesBefore) {
-                    cache.set(disableValidation, resource == null ? NOT_A_RESOURCE : resource);
+                    final Object value = resource == null ? NOT_A_RESOURCE : resource;
+                    if (disableValidation) {
+                        cache.unvalidated = value;
+                    } else {
+                        cache.validated = value;
+                    }
                 }
                 return resource;
             }
         });
+    }
+
+    private static Resource introspect(final Class<?> resourceClass, final boolean disableValidation) {
+        final Builder builder = new IntrospectionModeller(resourceClass, disableValidation).createResourceBuilder();
+        return builder.isEmpty() ? null : builder.build();
     }
 
     private static final Object NOT_A_RESOURCE = new Object();
@@ -827,18 +862,6 @@ public final class Resource implements Routed, ResourceModelComponent {
     private static final class IntrospectionCache {
         private volatile Object validated;
         private volatile Object unvalidated;
-
-        Object get(final boolean disableValidation) {
-            return disableValidation ? unvalidated : validated;
-        }
-
-        void set(final boolean disableValidation, final Object value) {
-            if (disableValidation) {
-                unvalidated = value;
-            } else {
-                validated = value;
-            }
-        }
     }
 
     /**

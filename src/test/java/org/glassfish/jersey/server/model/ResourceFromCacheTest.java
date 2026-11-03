@@ -72,17 +72,102 @@ public class ResourceFromCacheTest {
     public static class NotAResource {
     }
 
-    @Test
-    public void cleanIntrospectionIsReusedPerValidationFlag() {
-        final Resource validated = Resource.from(CleanResource.class, false);
-        assertNotNull(validated);
-        assertSame(validated, Resource.from(CleanResource.class, false));
-        assertSame(validated, Resource.from(CleanResource.class));
+    @Path("clean-validated-first")
+    public static class ValidatedFirstResource {
+        @GET
+        public String get() {
+            return "";
+        }
+    }
 
-        final Resource unvalidated = Resource.from(CleanResource.class, true);
+    @Path("clean-unvalidated-first")
+    public static class UnvalidatedFirstResource {
+        @GET
+        public String get() {
+            return "";
+        }
+    }
+
+    @Path("warn-unvalidated")
+    public static class NonPublicUnvalidatedResource {
+        @GET
+        public String get() {
+            return "";
+        }
+
+        @GET
+        @Path("hidden")
+        String hidden() {
+            return "";
+        }
+    }
+
+    @Test
+    public void cleanValidatedIntrospectionServesBothFlags() {
+        final Resource validated = Resource.from(ValidatedFirstResource.class, false);
+        assertNotNull(validated);
+        assertSame(validated, Resource.from(ValidatedFirstResource.class));
+        assertSame(validated, Resource.from(ValidatedFirstResource.class, true));
+    }
+
+    @Test
+    public void cleanUnvalidatedCallFillsValidatedSlot() {
+        final Resource unvalidated = Resource.from(UnvalidatedFirstResource.class, true);
         assertNotNull(unvalidated);
-        assertNotSame(validated, unvalidated);
-        assertSame(unvalidated, Resource.from(CleanResource.class, true));
+        assertSame(unvalidated, Resource.from(UnvalidatedFirstResource.class, true));
+        assertSame(unvalidated, Resource.from(UnvalidatedFirstResource.class, false));
+    }
+
+    @Test
+    public void validationIssuesStayHiddenFromUnvalidatedCallersAndReachValidatedOnes() throws Exception {
+        final Resource first = introspectInScope(NonPublicUnvalidatedResource.class, true, 0);
+        assertNotNull(first);
+        assertSame(first, introspectInScope(NonPublicUnvalidatedResource.class, true, 0));
+
+        final Resource validated = introspectInScope(NonPublicUnvalidatedResource.class, false, 1);
+        assertNotSame(first, validated);
+        assertNotSame(validated, introspectInScope(NonPublicUnvalidatedResource.class, false, 1));
+    }
+
+    @Test
+    public void unvalidatedCallKeepsEnclosingMarkAndIssues() {
+        Errors.process(new Runnable() {
+            @Override
+            public void run() {
+                Errors.warning(this, "pre-existing");
+                Errors.mark();
+                Resource.from(NonPublicMethodResource.class, true);
+                assertEquals(1, Errors.getErrorMessages().size());
+                Errors.warning(this, "after mark");
+                Errors.reset();
+                assertEquals(1, Errors.getErrorMessages().size());
+                assertEquals("pre-existing", Errors.getErrorMessages().get(0).getMessage());
+            }
+        });
+    }
+
+    @Test
+    public void fatalIssuesThrowOnEveryUnvalidatedIntrospection() {
+        for (int i = 0; i < 2; i++) {
+            try {
+                Resource.from(ConflictingLocatorsResource.class, true);
+                fail("expected fatal model errors on attempt " + i);
+            } catch (Errors.ErrorMessagesException e) {
+                assertEquals(Severity.FATAL, e.getMessages().get(0).getSeverity());
+            }
+        }
+    }
+
+    private static Resource introspectInScope(final Class<?> type, final boolean disableValidation,
+                                              final int expectedIssues) throws Exception {
+        return Errors.process(new Callable<Resource>() {
+            @Override
+            public Resource call() {
+                final Resource resource = Resource.from(type, disableValidation);
+                assertEquals(expectedIssues, Errors.getErrorMessages().size());
+                return resource;
+            }
+        });
     }
 
     @Test

@@ -39,6 +39,8 @@
  */
 package org.glassfish.jersey.server.internal.routing;
 
+import org.glassfish.jersey.internal.util.collection.Value;
+import org.glassfish.jersey.internal.util.collection.Values;
 import org.glassfish.jersey.server.internal.process.Endpoint;
 import org.glassfish.jersey.server.internal.process.RequestProcessingContext;
 
@@ -82,6 +84,16 @@ final class Routers {
      * @return a router that wraps the supplied endpoint.
      */
     public static Router endpoint(final Endpoint endpoint) {
+        return new EndpointRouter(Values.of(endpoint));
+    }
+
+    /**
+     * Creates a terminal {@link Router} whose endpoint is supplied by {@code endpoint} when the router is matched.
+     *
+     * @param endpoint supplier of the server-side endpoint, invoked on each {@link #extractEndpoint extraction}.
+     * @return a router that wraps the supplied endpoint.
+     */
+    public static Router endpoint(final Value<? extends Endpoint> endpoint) {
         return new EndpointRouter(endpoint);
     }
 
@@ -93,7 +105,7 @@ final class Routers {
      */
     public static Endpoint extractEndpoint(final Router router) {
         if (router instanceof EndpointRouter) {
-            return ((EndpointRouter) router).endpoint;
+            return ((EndpointRouter) router).endpoint.get();
         }
 
         return null;
@@ -101,9 +113,9 @@ final class Routers {
 
     private static class EndpointRouter implements Router {
 
-        private final Endpoint endpoint;
+        private final Value<? extends Endpoint> endpoint;
 
-        public EndpointRouter(final Endpoint endpoint) {
+        public EndpointRouter(final Value<? extends Endpoint> endpoint) {
             this.endpoint = endpoint;
         }
 

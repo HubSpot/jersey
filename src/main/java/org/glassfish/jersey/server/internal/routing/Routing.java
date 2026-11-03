@@ -43,6 +43,7 @@ import javax.ws.rs.core.Configuration;
 
 import org.glassfish.jersey.message.MessageBodyWorkers;
 import org.glassfish.jersey.process.internal.ChainableStage;
+import org.glassfish.jersey.process.internal.RequestScope;
 import org.glassfish.jersey.process.internal.Stage;
 import org.glassfish.jersey.server.internal.JerseyResourceContext;
 import org.glassfish.jersey.server.internal.ProcessingProviders;
@@ -191,7 +192,8 @@ public final class Routing {
                     config,
                     entityProviders,
                     processingProviders,
-                    locator.getService(ResourceMethodInvoker.Builder.class));
+                    locator.getService(ResourceMethodInvoker.Builder.class),
+                    locator.getService(RequestScope.class));
 
             return new RoutingStage(runtimeModelBuilder.buildModel(resourceModel, false));
         }

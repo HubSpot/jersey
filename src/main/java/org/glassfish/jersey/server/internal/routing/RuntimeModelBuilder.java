@@ -48,6 +48,7 @@ import javax.ws.rs.core.Configuration;
 import org.glassfish.jersey.internal.util.collection.Value;
 import org.glassfish.jersey.internal.util.collection.Values;
 import org.glassfish.jersey.message.MessageBodyWorkers;
+import org.glassfish.jersey.process.internal.RequestScope;
 import org.glassfish.jersey.server.internal.JerseyResourceContext;
 import org.glassfish.jersey.server.internal.ProcessingProviders;
 import org.glassfish.jersey.server.internal.process.Endpoint;
@@ -73,6 +74,7 @@ final class RuntimeModelBuilder {
     private final ResourceMethodInvoker.Builder resourceMethodInvokerBuilder;
     private final MessageBodyWorkers workers;
     private final ProcessingProviders processingProviders;
+    private final RequestScope requestScope;
 
     // SubResourceLocator Model Builder.
     private final Value<RuntimeLocatorModelBuilder> locatorBuilder;
@@ -86,6 +88,7 @@ final class RuntimeModelBuilder {
      * @param workers                      message body workers.
      * @param processingProviders          processing providers.
      * @param resourceMethodInvokerBuilder method invoker builder.
+     * @param requestScope                 request scope.
      */
     public RuntimeModelBuilder(
             final ServiceLocator locator,
@@ -93,9 +96,11 @@ final class RuntimeModelBuilder {
             final Configuration config,
             final MessageBodyWorkers workers,
             final ProcessingProviders processingProviders,
-            final ResourceMethodInvoker.Builder resourceMethodInvokerBuilder) {
+            final ResourceMethodInvoker.Builder resourceMethodInvokerBuilder,
+            final RequestScope requestScope) {
 
         this.resourceMethodInvokerBuilder = resourceMethodInvokerBuilder;
+        this.requestScope = requestScope;
         this.workers = workers;
         this.processingProviders = processingProviders;
 
@@ -123,12 +128,8 @@ final class RuntimeModelBuilder {
     }
 
 
-    private Endpoint createInflector(final ResourceMethod method) {
-
-        return resourceMethodInvokerBuilder.build(
-                method,
-                processingProviders
-        );
+    private Value<? extends Endpoint> createInflector(final ResourceMethod method) {
+        return new LazyResourceMethodInvoker(resourceMethodInvokerBuilder, method, processingProviders, requestScope);
     }
 
     private Router createRootRouter(final PathMatchingRouterBuilder lastRoutedBuilder, final boolean subResourceMode) {

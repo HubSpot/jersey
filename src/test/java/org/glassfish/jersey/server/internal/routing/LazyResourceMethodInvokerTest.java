@@ -35,6 +35,7 @@ import javax.ws.rs.core.Response;
 import javax.ws.rs.ext.WriterInterceptor;
 import javax.ws.rs.ext.WriterInterceptorContext;
 
+import org.glassfish.jersey.internal.Errors;
 import org.glassfish.jersey.internal.MapPropertiesDelegate;
 import org.glassfish.jersey.server.ApplicationHandler;
 import org.glassfish.jersey.server.ContainerRequest;
@@ -86,6 +87,11 @@ public class LazyResourceMethodInvokerTest {
     public @interface Broken {
     }
 
+    /** Marks methods for which {@link RecordingFeature#configure} records a fatal Jersey issue. */
+    @Retention(RetentionPolicy.RUNTIME)
+    public @interface FatalIssue {
+    }
+
     @Path("/")
     public static class Resource {
         @GET
@@ -118,6 +124,14 @@ public class LazyResourceMethodInvokerTest {
         public String broken() {
             INVOKED.incrementAndGet();
             return "broken";
+        }
+
+        @GET
+        @Path("fatal")
+        @FatalIssue
+        public String fatal() {
+            INVOKED.incrementAndGet();
+            return "fatal";
         }
 
         @Path("sub")
@@ -215,6 +229,9 @@ public class LazyResourceMethodInvokerTest {
 
             if (method.isAnnotationPresent(Broken.class)) {
                 throw new IllegalStateException("broken dynamic feature for " + method.getName());
+            }
+            if (method.isAnnotationPresent(FatalIssue.class)) {
+                Errors.fatal(this, "fatal issue for " + method.getName());
             }
 
             context.register(new RecordingRequestFilter("dynamic"), 100);
@@ -315,21 +332,34 @@ public class LazyResourceMethodInvokerTest {
     public void buildFailureFailsEveryRequestToThatMethodWithoutInvokingIt() throws Exception {
         final ApplicationHandler app = app();
 
-        assertBuildFailure(app);
-        assertBuildFailure(app);
+        assertBuildFailure(app, "broken", "broken dynamic feature");
+        assertBuildFailure(app, "broken", "broken dynamic feature");
 
         assertEquals(0, INVOKED.get());
         assertEquals("a failed build must not be retried", 1, CONFIGURED.get("broken").get());
         assertEquals(200, get(app, "b").getStatus());
     }
 
-    private static void assertBuildFailure(final ApplicationHandler app) throws Exception {
+    @Test
+    public void fatalIssueDuringBuildFailsEveryRequestToThatMethod() throws Exception {
+        final ApplicationHandler app = app();
+
+        assertBuildFailure(app, "fatal", "fatal issue for fatal");
+        assertBuildFailure(app, "fatal", "fatal issue for fatal");
+
+        assertEquals(0, INVOKED.get());
+        assertEquals("a failed build must not be retried", 1, CONFIGURED.get("fatal").get());
+        assertEquals(200, get(app, "b").getStatus());
+    }
+
+    private static void assertBuildFailure(final ApplicationHandler app, final String path, final String message)
+            throws Exception {
         try {
-            final ContainerResponse response = get(app, "broken");
+            final ContainerResponse response = get(app, path);
             fail("expected the request to fail, got " + response.getStatus());
         } catch (final ExecutionException e) {
             Throwable cause = e.getCause();
-            while (cause != null && !String.valueOf(cause.getMessage()).contains("broken dynamic feature")) {
+            while (cause != null && !String.valueOf(cause.getMessage()).contains(message)) {
                 cause = cause.getCause();
             }
             if (cause == null) {

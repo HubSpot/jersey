@@ -1,8 +1,12 @@
 package org.glassfish.jersey.server.internal.routing;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
+import org.glassfish.jersey.Severity;
+import org.glassfish.jersey.internal.Errors;
 import org.glassfish.jersey.internal.util.Producer;
 import org.glassfish.jersey.internal.util.collection.Value;
 import org.glassfish.jersey.process.internal.RequestScope;
@@ -67,12 +71,31 @@ final class LazyResourceMethodInvoker implements Value<ResourceMethodInvoker> {
 
     private ResourceMethodInvoker build() {
         // Eagerly this ran during application init, outside any request; a throwaway scope keeps providers that
-        // dynamic features register from capturing the triggering request's scoped instances. Unlike init, fatal
-        // Errors recorded here are only logged: the request's own Errors context is the outermost one.
-        return requestScope.runInScope(new Producer<ResourceMethodInvoker>() {
+        // dynamic features register from capturing the triggering request's scoped instances.
+        return Errors.process(new Producer<ResourceMethodInvoker>() {
             @Override
             public ResourceMethodInvoker call() {
-                return builder.build(method, processingProviders);
+                final int issuesBefore = Errors.getErrorMessages().size();
+                final ResourceMethodInvoker built = requestScope.runInScope(new Producer<ResourceMethodInvoker>() {
+                    @Override
+                    public ResourceMethodInvoker call() {
+                        return builder.build(method, processingProviders);
+                    }
+                });
+                // Init failed on fatal Errors, but here the request's Errors context is outermost and would only
+                // log them, so fail the build ourselves.
+                final List<Errors.ErrorMessage> issues = Errors.getErrorMessages();
+                final List<String> fatal = new ArrayList<>();
+                for (final Errors.ErrorMessage issue : issues.subList(issuesBefore, issues.size())) {
+                    if (issue.getSeverity() == Severity.FATAL) {
+                        fatal.add(issue.getMessage());
+                    }
+                }
+                if (!fatal.isEmpty()) {
+                    throw new IllegalStateException("Fatal issues building resource method invoker for " + method
+                            + ": " + fatal);
+                }
+                return built;
             }
         });
     }

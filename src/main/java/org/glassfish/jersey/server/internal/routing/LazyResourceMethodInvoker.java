@@ -3,7 +3,6 @@ package org.glassfish.jersey.server.internal.routing;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import org.glassfish.jersey.internal.Errors;
 import org.glassfish.jersey.internal.util.Producer;
 import org.glassfish.jersey.internal.util.collection.Value;
 import org.glassfish.jersey.process.internal.RequestScope;
@@ -68,17 +67,12 @@ final class LazyResourceMethodInvoker implements Value<ResourceMethodInvoker> {
 
     private ResourceMethodInvoker build() {
         // Eagerly this ran during application init, outside any request; a throwaway scope keeps providers that
-        // dynamic features register from capturing the triggering request's scoped instances. Fatal Errors
-        // recorded during the build fail it, as they failed init.
-        return Errors.processWithException(new Producer<ResourceMethodInvoker>() {
+        // dynamic features register from capturing the triggering request's scoped instances. Unlike init, fatal
+        // Errors recorded here are only logged: the request's own Errors context is the outermost one.
+        return requestScope.runInScope(new Producer<ResourceMethodInvoker>() {
             @Override
             public ResourceMethodInvoker call() {
-                return requestScope.runInScope(requestScope.createInstance(), new Producer<ResourceMethodInvoker>() {
-                    @Override
-                    public ResourceMethodInvoker call() {
-                        return builder.build(method, processingProviders);
-                    }
-                });
+                return builder.build(method, processingProviders);
             }
         });
     }

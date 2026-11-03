@@ -50,6 +50,7 @@ import javax.ws.rs.Path;
 
 import org.glassfish.jersey.Severity;
 import org.glassfish.jersey.internal.Errors;
+import org.glassfish.jersey.internal.util.Producer;
 import org.glassfish.jersey.internal.util.collection.Value;
 import org.glassfish.jersey.internal.util.collection.Values;
 import org.glassfish.jersey.server.internal.LocalizationMessages;
@@ -793,9 +794,51 @@ public final class Resource implements Routed, ResourceModelComponent {
      * @return resource model initialized by the class or {@code null} if the
      * class does not represent a resource.
      */
-    public static Resource from(Class<?> resourceClass, boolean disableValidation) {
-        final Builder builder = new IntrospectionModeller(resourceClass, disableValidation).createResourceBuilder();
-        return builder.isEmpty() ? null : builder.build();
+    public static Resource from(final Class<?> resourceClass, final boolean disableValidation) {
+        final IntrospectionCache cache = INTROSPECTIONS.get(resourceClass);
+        final Object cached = cache.get(disableValidation);
+        if (cached != null) {
+            return cached == NOT_A_RESOURCE ? null : (Resource) cached;
+        }
+        return Errors.processWithException(new Producer<Resource>() {
+            @Override
+            public Resource call() {
+                final int issuesBefore = Errors.getErrorMessages().size();
+                final Builder builder = new IntrospectionModeller(resourceClass, disableValidation).createResourceBuilder();
+                final Resource resource = builder.isEmpty() ? null : builder.build();
+                // Only clean introspections are reused, so every caller still sees each issue (warnings included).
+                if (Errors.getErrorMessages().size() == issuesBefore) {
+                    cache.set(disableValidation, resource == null ? NOT_A_RESOURCE : resource);
+                }
+                return resource;
+            }
+        });
+    }
+
+    private static final Object NOT_A_RESOURCE = new Object();
+
+    private static final ClassValue<IntrospectionCache> INTROSPECTIONS = new ClassValue<IntrospectionCache>() {
+        @Override
+        protected IntrospectionCache computeValue(final Class<?> type) {
+            return new IntrospectionCache();
+        }
+    };
+
+    private static final class IntrospectionCache {
+        private volatile Object validated;
+        private volatile Object unvalidated;
+
+        Object get(final boolean disableValidation) {
+            return disableValidation ? unvalidated : validated;
+        }
+
+        void set(final boolean disableValidation, final Object value) {
+            if (disableValidation) {
+                unvalidated = value;
+            } else {
+                validated = value;
+            }
+        }
     }
 
     /**
@@ -885,9 +928,8 @@ public final class Resource implements Routed, ResourceModelComponent {
             return Collections.emptySet();
         }
 
-        final Set<T> result = Sets.newIdentityHashSet();
-        result.addAll(set);
-        return set;
+        // Callers always pass a freshly built set; the view keeps cached Resources unmodifiable.
+        return Collections.unmodifiableSet(set);
     }
 
     private final Resource parent;

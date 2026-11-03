@@ -40,6 +40,7 @@
 package org.glassfish.jersey.server.model;
 
 import java.lang.reflect.Constructor;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -61,7 +62,7 @@ public final class HandlerConstructor implements Parameterized, ResourceModelCom
      */
     HandlerConstructor(Constructor<?> constructor, List<Parameter> parameters) {
         this.constructor = constructor;
-        this.parameters = parameters;
+        this.parameters = Collections.unmodifiableList(parameters);
     }
 
     /**

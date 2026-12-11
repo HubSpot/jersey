@@ -1,10 +1,9 @@
 buildpack:
-  name: Blazar-Buildpack-Java
-
+  name: Blazar-Buildpack-Java-oss-fork
 
 enabled: true
 
 env:
   MAVEN_OPTS: -Xmx768m
-  MAVEN_ARGS: -DskipTests
-  SKIP_VERSION_OVERRIDE_ON_BRANCH: 2.25.1-hubspot
+  MAVEN_BUILD_ARGS: -DskipTests
+  SET_VERSION_OVERRIDE: "2.25.1-$GIT_BRANCH-SNAPSHOT"

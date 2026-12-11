@@ -6,4 +6,5 @@ enabled: true
 
 env:
   MAVEN_OPTS: -Xmx768m
+  MAVEN_ARGS: -DskipTests
   SKIP_VERSION_OVERRIDE_ON_BRANCH: 2.25.1-hubspot

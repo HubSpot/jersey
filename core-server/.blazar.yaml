@@ -7,3 +7,6 @@ env:
   MAVEN_OPTS: -Xmx768m
   MAVEN_BUILD_ARGS: -DskipTests -Dcheckstyle.skip
   SET_VERSION_OVERRIDE: "2.25.1-$GIT_BRANCH-SNAPSHOT"
+
+compatibleBuildpacks:
+  - Blazar-Buildpack-Java

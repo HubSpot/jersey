@@ -40,6 +40,8 @@
 package org.glassfish.jersey.server.model;
 
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
@@ -183,7 +185,15 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
 
         // Get instances of providers.
         final Set<Class<?>> providerClasses = componentBag.getClasses(ComponentBag.EXCLUDE_META_PROVIDERS);
-        if (!providerClasses.isEmpty()) {
+        final List<Class<?>> perMethodProviderClasses = Lists.newArrayList();
+        for (final Class<?> providerClass : providerClasses) {
+            if (!INJECTS_CONFIGURATION.get(providerClass)) {
+                providers.add(locator.createAndInitialize(providerClass));
+            } else {
+                perMethodProviderClasses.add(providerClass);
+            }
+        }
+        if (!perMethodProviderClasses.isEmpty()) {
             locator = Injections.createLocator(locator, new AbstractBinder() {
                 @Override
                 protected void configure() {
@@ -191,7 +201,7 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
                 }
             });
 
-            for (final Class<?> providerClass : providerClasses) {
+            for (final Class<?> providerClass : perMethodProviderClasses) {
                 providers.add(locator.createAndInitialize(providerClass));
             }
         }
@@ -260,6 +270,42 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
                 && // Do NOT change the entity type for Response or it's subclasses.
                 !((invocableResponseType instanceof Class) && Response.class.isAssignableFrom((Class) invocableResponseType));
 
+    }
+
+    private static final ClassValue<Boolean> INJECTS_CONFIGURATION = new ClassValue<Boolean>() {
+        @Override
+        protected Boolean computeValue(final Class<?> type) {
+            return injectsConfiguration(type);
+        }
+    };
+
+    private static boolean injectsConfiguration(final Class<?> type) {
+        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (final Field field : c.getDeclaredFields()) {
+                if (mentionsConfiguration(field.getGenericType())) {
+                    return true;
+                }
+            }
+            for (final Constructor<?> constructor : c.getDeclaredConstructors()) {
+                for (final Type parameter : constructor.getGenericParameterTypes()) {
+                    if (mentionsConfiguration(parameter)) {
+                        return true;
+                    }
+                }
+            }
+            for (final Method method : c.getDeclaredMethods()) {
+                for (final Type parameter : method.getGenericParameterTypes()) {
+                    if (mentionsConfiguration(parameter)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean mentionsConfiguration(final Type type) {
+        return type.getTypeName().contains(Configuration.class.getName());
     }
 
     private <T> void addNameBoundProviders(

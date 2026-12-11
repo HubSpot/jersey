@@ -49,6 +49,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 import javax.ws.rs.ProcessingException;
 import javax.ws.rs.container.ContainerRequestFilter;
@@ -63,6 +65,7 @@ import javax.ws.rs.ext.ReaderInterceptor;
 import javax.ws.rs.ext.WriterInterceptor;
 
 import javax.inject.Inject;
+import javax.inject.Singleton;
 
 import org.glassfish.jersey.internal.inject.Injections;
 import org.glassfish.jersey.internal.inject.Providers;
@@ -132,6 +135,8 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
         @Inject
         private javax.inject.Provider<ConfiguredValidator> validatorProvider;
 
+        private final ConcurrentMap<Class<?>, Object> sharedProviders = new ConcurrentHashMap<>();
+
         /**
          * Build a new resource method invoker instance.
          *
@@ -150,7 +155,8 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
                     processingProviders,
                     locator,
                     globalConfig,
-                    validatorProvider.get());
+                    validatorProvider.get(),
+                    sharedProviders);
         }
     }
 
@@ -161,7 +167,8 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
             final ProcessingProviders processingProviders,
             ServiceLocator locator,
             final Configuration globalConfig,
-            final ConfiguredValidator validator) {
+            final ConfiguredValidator validator,
+            final ConcurrentMap<Class<?>, Object> sharedProviders) {
 
 
         this.method = method;
@@ -183,7 +190,15 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
 
         // Get instances of providers.
         final Set<Class<?>> providerClasses = componentBag.getClasses(ComponentBag.EXCLUDE_META_PROVIDERS);
-        if (!providerClasses.isEmpty()) {
+        final List<Class<?>> perMethodProviderClasses = Lists.newArrayList();
+        for (final Class<?> providerClass : providerClasses) {
+            if (providerClass.isAnnotationPresent(Singleton.class)) {
+                providers.add(sharedProvider(sharedProviders, locator, providerClass));
+            } else {
+                perMethodProviderClasses.add(providerClass);
+            }
+        }
+        if (!perMethodProviderClasses.isEmpty()) {
             locator = Injections.createLocator(locator, new AbstractBinder() {
                 @Override
                 protected void configure() {
@@ -191,7 +206,7 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
                 }
             });
 
-            for (final Class<?> providerClass : providerClasses) {
+            for (final Class<?> providerClass : perMethodProviderClasses) {
                 providers.add(locator.createAndInitialize(providerClass));
             }
         }
@@ -260,6 +275,19 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
                 && // Do NOT change the entity type for Response or it's subclasses.
                 !((invocableResponseType instanceof Class) && Response.class.isAssignableFrom((Class) invocableResponseType));
 
+    }
+
+    private static Object sharedProvider(
+            final ConcurrentMap<Class<?>, Object> sharedProviders,
+            final ServiceLocator locator,
+            final Class<?> providerClass) {
+        final Object existing = sharedProviders.get(providerClass);
+        if (existing != null) {
+            return existing;
+        }
+        final Object created = locator.createAndInitialize(providerClass);
+        final Object raced = sharedProviders.putIfAbsent(providerClass, created);
+        return raced != null ? raced : created;
     }
 
     private <T> void addNameBoundProviders(

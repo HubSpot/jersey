@@ -40,6 +40,8 @@
 package org.glassfish.jersey.server.model;
 
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
@@ -49,8 +51,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 
 import javax.ws.rs.ProcessingException;
 import javax.ws.rs.container.ContainerRequestFilter;
@@ -65,7 +65,6 @@ import javax.ws.rs.ext.ReaderInterceptor;
 import javax.ws.rs.ext.WriterInterceptor;
 
 import javax.inject.Inject;
-import javax.inject.Singleton;
 
 import org.glassfish.jersey.internal.inject.Injections;
 import org.glassfish.jersey.internal.inject.Providers;
@@ -135,8 +134,6 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
         @Inject
         private javax.inject.Provider<ConfiguredValidator> validatorProvider;
 
-        private final ConcurrentMap<Class<?>, Object> sharedProviders = new ConcurrentHashMap<>();
-
         /**
          * Build a new resource method invoker instance.
          *
@@ -155,8 +152,7 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
                     processingProviders,
                     locator,
                     globalConfig,
-                    validatorProvider.get(),
-                    sharedProviders);
+                    validatorProvider.get());
         }
     }
 
@@ -167,8 +163,7 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
             final ProcessingProviders processingProviders,
             ServiceLocator locator,
             final Configuration globalConfig,
-            final ConfiguredValidator validator,
-            final ConcurrentMap<Class<?>, Object> sharedProviders) {
+            final ConfiguredValidator validator) {
 
 
         this.method = method;
@@ -192,8 +187,8 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
         final Set<Class<?>> providerClasses = componentBag.getClasses(ComponentBag.EXCLUDE_META_PROVIDERS);
         final List<Class<?>> perMethodProviderClasses = Lists.newArrayList();
         for (final Class<?> providerClass : providerClasses) {
-            if (providerClass.isAnnotationPresent(Singleton.class)) {
-                providers.add(sharedProvider(sharedProviders, locator, providerClass));
+            if (!INJECTS_CONFIGURATION.get(providerClass)) {
+                providers.add(locator.createAndInitialize(providerClass));
             } else {
                 perMethodProviderClasses.add(providerClass);
             }
@@ -277,17 +272,40 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
 
     }
 
-    private static Object sharedProvider(
-            final ConcurrentMap<Class<?>, Object> sharedProviders,
-            final ServiceLocator locator,
-            final Class<?> providerClass) {
-        final Object existing = sharedProviders.get(providerClass);
-        if (existing != null) {
-            return existing;
+    private static final ClassValue<Boolean> INJECTS_CONFIGURATION = new ClassValue<Boolean>() {
+        @Override
+        protected Boolean computeValue(final Class<?> type) {
+            return injectsConfiguration(type);
         }
-        final Object created = locator.createAndInitialize(providerClass);
-        final Object raced = sharedProviders.putIfAbsent(providerClass, created);
-        return raced != null ? raced : created;
+    };
+
+    private static boolean injectsConfiguration(final Class<?> type) {
+        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (final Field field : c.getDeclaredFields()) {
+                if (mentionsConfiguration(field.getGenericType())) {
+                    return true;
+                }
+            }
+            for (final Constructor<?> constructor : c.getDeclaredConstructors()) {
+                for (final Type parameter : constructor.getGenericParameterTypes()) {
+                    if (mentionsConfiguration(parameter)) {
+                        return true;
+                    }
+                }
+            }
+            for (final Method method : c.getDeclaredMethods()) {
+                for (final Type parameter : method.getGenericParameterTypes()) {
+                    if (mentionsConfiguration(parameter)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean mentionsConfiguration(final Type type) {
+        return type.getTypeName().contains(Configuration.class.getName());
     }
 
     private <T> void addNameBoundProviders(

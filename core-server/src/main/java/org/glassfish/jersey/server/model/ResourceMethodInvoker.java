@@ -42,13 +42,17 @@ package org.glassfish.jersey.server.model;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
+import java.lang.reflect.TypeVariable;
+import java.lang.reflect.WildcardType;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -279,7 +283,7 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
         }
     };
 
-    private static boolean injectsConfiguration(final Class<?> type) {
+    static boolean injectsConfiguration(final Class<?> type) {
         for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
             for (final Field field : c.getDeclaredFields()) {
                 if (mentionsConfiguration(field.getGenericType())) {
@@ -305,7 +309,44 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
     }
 
     private static boolean mentionsConfiguration(final Type type) {
-        return type.getTypeName().contains(Configuration.class.getName());
+        return mentionsConfiguration(type, new HashSet<TypeVariable<?>>());
+    }
+
+    private static boolean mentionsConfiguration(final Type type, final Set<TypeVariable<?>> visited) {
+        if (type instanceof Class<?>) {
+            Class<?> c = (Class<?>) type;
+            while (c.isArray()) {
+                c = c.getComponentType();
+            }
+            return Configuration.class.isAssignableFrom(c);
+        }
+        if (type instanceof ParameterizedType) {
+            final ParameterizedType parameterized = (ParameterizedType) type;
+            return mentionsConfiguration(parameterized.getRawType(), visited)
+                    || anyMentionsConfiguration(parameterized.getActualTypeArguments(), visited);
+        }
+        if (type instanceof GenericArrayType) {
+            return mentionsConfiguration(((GenericArrayType) type).getGenericComponentType(), visited);
+        }
+        if (type instanceof WildcardType) {
+            final WildcardType wildcard = (WildcardType) type;
+            return anyMentionsConfiguration(wildcard.getUpperBounds(), visited)
+                    || anyMentionsConfiguration(wildcard.getLowerBounds(), visited);
+        }
+        if (type instanceof TypeVariable<?>) {
+            final TypeVariable<?> variable = (TypeVariable<?>) type;
+            return visited.add(variable) && anyMentionsConfiguration(variable.getBounds(), visited);
+        }
+        return false;
+    }
+
+    private static boolean anyMentionsConfiguration(final Type[] types, final Set<TypeVariable<?>> visited) {
+        for (final Type type : types) {
+            if (mentionsConfiguration(type, visited)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private <T> void addNameBoundProviders(

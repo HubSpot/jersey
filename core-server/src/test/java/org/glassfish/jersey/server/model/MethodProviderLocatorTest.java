@@ -2,6 +2,8 @@ package org.glassfish.jersey.server.model;
 
 import java.net.URI;
 import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -29,6 +31,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -138,5 +141,77 @@ public class MethodProviderLocatorTest {
             assertNotNull(response.getHeaderString("X-Method"));
             assertEquals(path, response.getHeaderString("X-Method"));
         }
+    }
+
+    public static class PlainProvider {
+        private String name;
+        private Map<String, List<Object>> values;
+    }
+
+    public static class SelfBoundedProvider<T extends Comparable<T>> {
+        private T value;
+    }
+
+    public static class ProviderOfConfiguration {
+        private javax.inject.Provider<Configuration> configuration;
+    }
+
+    public static class SubtypeProvider {
+        private ResourceConfig configuration;
+    }
+
+    public interface CustomConfiguration extends Configuration {
+    }
+
+    public static class CustomSubtypeProvider {
+        private CustomConfiguration configuration;
+    }
+
+    public static class TypeVariableProvider<T extends Configuration> {
+        private T configuration;
+    }
+
+    public static class ArrayProvider {
+        private Configuration[] configurations;
+    }
+
+    public static class WildcardProvider {
+        private List<? extends Configuration> configurations;
+    }
+
+    public static class ConstructorProvider {
+        public ConstructorProvider(final Configuration configuration) {
+        }
+    }
+
+    public static class SetterProvider {
+        public void setConfiguration(final Configuration configuration) {
+        }
+    }
+
+    @Test
+    public void itDoesNotTreatUnrelatedTypesAsConfiguration() {
+        assertFalse(ResourceMethodInvoker.injectsConfiguration(PlainProvider.class));
+        assertFalse(ResourceMethodInvoker.injectsConfiguration(SelfBoundedProvider.class));
+    }
+
+    @Test
+    public void itDetectsConfigurationInGenericsArraysAndWildcards() {
+        assertTrue(ResourceMethodInvoker.injectsConfiguration(ProviderOfConfiguration.class));
+        assertTrue(ResourceMethodInvoker.injectsConfiguration(ArrayProvider.class));
+        assertTrue(ResourceMethodInvoker.injectsConfiguration(WildcardProvider.class));
+    }
+
+    @Test
+    public void itDetectsSubtypesAndTypeVariablesBoundedByConfiguration() {
+        assertTrue(ResourceMethodInvoker.injectsConfiguration(SubtypeProvider.class));
+        assertTrue(ResourceMethodInvoker.injectsConfiguration(CustomSubtypeProvider.class));
+        assertTrue(ResourceMethodInvoker.injectsConfiguration(TypeVariableProvider.class));
+    }
+
+    @Test
+    public void itDetectsConfigurationInConstructorAndMethodParameters() {
+        assertTrue(ResourceMethodInvoker.injectsConfiguration(ConstructorProvider.class));
+        assertTrue(ResourceMethodInvoker.injectsConfiguration(SetterProvider.class));
     }
 }

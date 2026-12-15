@@ -2,8 +2,6 @@ package org.glassfish.jersey.server.model;
 
 import java.net.URI;
 import java.util.Collections;
-import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -31,22 +29,17 @@ import org.junit.Before;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 public class MethodProviderLocatorTest {
 
-    static final Set<ServiceLocator> PLAIN_LOCATORS = Collections.newSetFromMap(new ConcurrentHashMap<ServiceLocator, Boolean>());
-    static final Set<ServiceLocator> CONFIGURATION_LOCATORS =
-            Collections.newSetFromMap(new ConcurrentHashMap<ServiceLocator, Boolean>());
-    static final Set<Object> PLAIN_INSTANCES = Collections.newSetFromMap(new ConcurrentHashMap<Object, Boolean>());
+    static final Set<ServiceLocator> LOCATORS = Collections.newSetFromMap(new ConcurrentHashMap<ServiceLocator, Boolean>());
+    static final Set<Object> INSTANCES = Collections.newSetFromMap(new ConcurrentHashMap<Object, Boolean>());
 
     @Before
     public void reset() {
-        PLAIN_LOCATORS.clear();
-        CONFIGURATION_LOCATORS.clear();
-        PLAIN_INSTANCES.clear();
+        LOCATORS.clear();
+        INSTANCES.clear();
     }
 
     @Path("/")
@@ -64,33 +57,22 @@ public class MethodProviderLocatorTest {
         }
     }
 
-    public static class PlainFilter implements ContainerResponseFilter {
+    public static class RecordingFilter implements ContainerResponseFilter {
         @Context
         private ResourceInfo resourceInfo;
 
+        @Context
+        private Configuration configuration;
+
         @Inject
-        public PlainFilter(final ServiceLocator locator) {
-            PLAIN_LOCATORS.add(locator);
-            PLAIN_INSTANCES.add(this);
+        public RecordingFilter(final ServiceLocator locator) {
+            LOCATORS.add(locator);
+            INSTANCES.add(this);
         }
 
         @Override
         public void filter(final ContainerRequestContext request, final ContainerResponseContext response) {
             response.getHeaders().putSingle("X-Method", resourceInfo.getResourceMethod().getName());
-        }
-    }
-
-    public static class ConfigurationFilter implements ContainerResponseFilter {
-        @Context
-        private Configuration configuration;
-
-        @Inject
-        public ConfigurationFilter(final ServiceLocator locator) {
-            CONFIGURATION_LOCATORS.add(locator);
-        }
-
-        @Override
-        public void filter(final ContainerRequestContext request, final ContainerResponseContext response) {
             response.getHeaders().putSingle("X-Has-Configuration", String.valueOf(configuration != null));
         }
     }
@@ -98,8 +80,7 @@ public class MethodProviderLocatorTest {
     public static class RegisteringFeature implements DynamicFeature {
         @Override
         public void configure(final ResourceInfo resourceInfo, final FeatureContext context) {
-            context.register(PlainFilter.class);
-            context.register(ConfigurationFilter.class);
+            context.register(RecordingFilter.class);
         }
     }
 
@@ -115,20 +96,17 @@ public class MethodProviderLocatorTest {
     }
 
     @Test
-    public void itCreatesProvidersWithoutConfigurationInTheApplicationLocator() throws Exception {
+    public void itCreatesProviderClassesInTheApplicationLocator() throws Exception {
         final ApplicationHandler app = app();
 
-        assertEquals(Collections.singleton(app.getServiceLocator()), PLAIN_LOCATORS);
-        assertTrue(PLAIN_INSTANCES.size() > 1);
+        assertEquals(Collections.singleton(app.getServiceLocator()), LOCATORS);
     }
 
     @Test
-    public void itKeepsAPerMethodLocatorForProvidersThatInjectConfiguration() throws Exception {
-        final ApplicationHandler app = app();
+    public void itStillCreatesSeparateInstancesPerResourceMethod() throws Exception {
+        app();
 
-        assertTrue(CONFIGURATION_LOCATORS.size() > 1);
-        assertTrue(!CONFIGURATION_LOCATORS.contains(app.getServiceLocator()));
-        assertEquals("true", get(app, "a").getHeaderString("X-Has-Configuration"));
+        assertTrue(INSTANCES.size() > 1);
     }
 
     @Test
@@ -138,80 +116,12 @@ public class MethodProviderLocatorTest {
         for (final String path : new String[] {"a", "b", "a"}) {
             final ContainerResponse response = get(app, path);
             assertEquals(200, response.getStatus());
-            assertNotNull(response.getHeaderString("X-Method"));
             assertEquals(path, response.getHeaderString("X-Method"));
         }
     }
 
-    public static class PlainProvider {
-        private String name;
-        private Map<String, List<Object>> values;
-    }
-
-    public static class SelfBoundedProvider<T extends Comparable<T>> {
-        private T value;
-    }
-
-    public static class ProviderOfConfiguration {
-        private javax.inject.Provider<Configuration> configuration;
-    }
-
-    public static class SubtypeProvider {
-        private ResourceConfig configuration;
-    }
-
-    public interface CustomConfiguration extends Configuration {
-    }
-
-    public static class CustomSubtypeProvider {
-        private CustomConfiguration configuration;
-    }
-
-    public static class TypeVariableProvider<T extends Configuration> {
-        private T configuration;
-    }
-
-    public static class ArrayProvider {
-        private Configuration[] configurations;
-    }
-
-    public static class WildcardProvider {
-        private List<? extends Configuration> configurations;
-    }
-
-    public static class ConstructorProvider {
-        public ConstructorProvider(final Configuration configuration) {
-        }
-    }
-
-    public static class SetterProvider {
-        public void setConfiguration(final Configuration configuration) {
-        }
-    }
-
     @Test
-    public void itDoesNotTreatUnrelatedTypesAsConfiguration() {
-        assertFalse(ResourceMethodInvoker.injectsConfiguration(PlainProvider.class));
-        assertFalse(ResourceMethodInvoker.injectsConfiguration(SelfBoundedProvider.class));
-    }
-
-    @Test
-    public void itDetectsConfigurationInGenericsArraysAndWildcards() {
-        assertTrue(ResourceMethodInvoker.injectsConfiguration(ProviderOfConfiguration.class));
-        assertTrue(ResourceMethodInvoker.injectsConfiguration(ArrayProvider.class));
-        assertTrue(ResourceMethodInvoker.injectsConfiguration(WildcardProvider.class));
-    }
-
-    @Test
-    public void itDetectsSubtypesAndTypeVariablesBoundedByConfiguration() {
-        assertTrue(ResourceMethodInvoker.injectsConfiguration(SubtypeProvider.class));
-        assertTrue(ResourceMethodInvoker.injectsConfiguration(CustomSubtypeProvider.class));
-        assertTrue(ResourceMethodInvoker.injectsConfiguration(TypeVariableProvider.class));
-    }
-
-    @Test
-    public void itDetectsConfigurationInConstructorAndMethodParameters() {
-        assertTrue(ResourceMethodInvoker.injectsConfiguration(ConstructorProvider.class));
-        assertTrue(ResourceMethodInvoker.injectsConfiguration(SetterProvider.class));
+    public void itStillInjectsConfiguration() throws Exception {
+        assertEquals("true", get(app(), "a").getHeaderString("X-Has-Configuration"));
     }
 }

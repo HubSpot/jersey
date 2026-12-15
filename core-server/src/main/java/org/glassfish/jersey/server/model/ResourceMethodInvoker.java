@@ -40,19 +40,13 @@
 package org.glassfish.jersey.server.model;
 
 import java.lang.annotation.Annotation;
-import java.lang.reflect.Constructor;
-import java.lang.reflect.Field;
-import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.Method;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
-import java.lang.reflect.TypeVariable;
-import java.lang.reflect.WildcardType;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -70,7 +64,6 @@ import javax.ws.rs.ext.WriterInterceptor;
 
 import javax.inject.Inject;
 
-import org.glassfish.jersey.internal.inject.Injections;
 import org.glassfish.jersey.internal.inject.Providers;
 import org.glassfish.jersey.internal.util.Producer;
 import org.glassfish.jersey.model.ContractProvider;
@@ -93,7 +86,6 @@ import org.glassfish.jersey.server.spi.internal.ResourceMethodDispatcher;
 import org.glassfish.jersey.server.spi.internal.ResourceMethodInvocationHandlerProvider;
 
 import org.glassfish.hk2.api.ServiceLocator;
-import org.glassfish.hk2.utilities.binding.AbstractBinder;
 
 import jersey.repackaged.com.google.common.base.Function;
 import jersey.repackaged.com.google.common.collect.Lists;
@@ -189,25 +181,8 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
 
         // Get instances of providers.
         final Set<Class<?>> providerClasses = componentBag.getClasses(ComponentBag.EXCLUDE_META_PROVIDERS);
-        final List<Class<?>> perMethodProviderClasses = Lists.newArrayList();
         for (final Class<?> providerClass : providerClasses) {
-            if (!INJECTS_CONFIGURATION.get(providerClass)) {
-                providers.add(locator.createAndInitialize(providerClass));
-            } else {
-                perMethodProviderClasses.add(providerClass);
-            }
-        }
-        if (!perMethodProviderClasses.isEmpty()) {
-            locator = Injections.createLocator(locator, new AbstractBinder() {
-                @Override
-                protected void configure() {
-                    bind(config).to(Configuration.class);
-                }
-            });
-
-            for (final Class<?> providerClass : perMethodProviderClasses) {
-                providers.add(locator.createAndInitialize(providerClass));
-            }
+            providers.add(locator.createAndInitialize(providerClass));
         }
 
         final List<RankedProvider<ReaderInterceptor>> _readerInterceptors = Lists.newLinkedList();
@@ -274,79 +249,6 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
                 && // Do NOT change the entity type for Response or it's subclasses.
                 !((invocableResponseType instanceof Class) && Response.class.isAssignableFrom((Class) invocableResponseType));
 
-    }
-
-    private static final ClassValue<Boolean> INJECTS_CONFIGURATION = new ClassValue<Boolean>() {
-        @Override
-        protected Boolean computeValue(final Class<?> type) {
-            return injectsConfiguration(type);
-        }
-    };
-
-    static boolean injectsConfiguration(final Class<?> type) {
-        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
-            for (final Field field : c.getDeclaredFields()) {
-                if (mentionsConfiguration(field.getGenericType())) {
-                    return true;
-                }
-            }
-            for (final Constructor<?> constructor : c.getDeclaredConstructors()) {
-                for (final Type parameter : constructor.getGenericParameterTypes()) {
-                    if (mentionsConfiguration(parameter)) {
-                        return true;
-                    }
-                }
-            }
-            for (final Method method : c.getDeclaredMethods()) {
-                for (final Type parameter : method.getGenericParameterTypes()) {
-                    if (mentionsConfiguration(parameter)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
-    private static boolean mentionsConfiguration(final Type type) {
-        return mentionsConfiguration(type, new HashSet<TypeVariable<?>>());
-    }
-
-    private static boolean mentionsConfiguration(final Type type, final Set<TypeVariable<?>> visited) {
-        if (type instanceof Class<?>) {
-            Class<?> c = (Class<?>) type;
-            while (c.isArray()) {
-                c = c.getComponentType();
-            }
-            return Configuration.class.isAssignableFrom(c);
-        }
-        if (type instanceof ParameterizedType) {
-            final ParameterizedType parameterized = (ParameterizedType) type;
-            return mentionsConfiguration(parameterized.getRawType(), visited)
-                    || anyMentionsConfiguration(parameterized.getActualTypeArguments(), visited);
-        }
-        if (type instanceof GenericArrayType) {
-            return mentionsConfiguration(((GenericArrayType) type).getGenericComponentType(), visited);
-        }
-        if (type instanceof WildcardType) {
-            final WildcardType wildcard = (WildcardType) type;
-            return anyMentionsConfiguration(wildcard.getUpperBounds(), visited)
-                    || anyMentionsConfiguration(wildcard.getLowerBounds(), visited);
-        }
-        if (type instanceof TypeVariable<?>) {
-            final TypeVariable<?> variable = (TypeVariable<?>) type;
-            return visited.add(variable) && anyMentionsConfiguration(variable.getBounds(), visited);
-        }
-        return false;
-    }
-
-    private static boolean anyMentionsConfiguration(final Type[] types, final Set<TypeVariable<?>> visited) {
-        for (final Type type : types) {
-            if (mentionsConfiguration(type, visited)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private <T> void addNameBoundProviders(

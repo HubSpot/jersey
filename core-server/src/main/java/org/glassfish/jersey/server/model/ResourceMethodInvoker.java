@@ -64,7 +64,6 @@ import javax.ws.rs.ext.WriterInterceptor;
 
 import javax.inject.Inject;
 
-import org.glassfish.jersey.internal.inject.Injections;
 import org.glassfish.jersey.internal.inject.Providers;
 import org.glassfish.jersey.internal.util.Producer;
 import org.glassfish.jersey.model.ContractProvider;
@@ -87,7 +86,6 @@ import org.glassfish.jersey.server.spi.internal.ResourceMethodDispatcher;
 import org.glassfish.jersey.server.spi.internal.ResourceMethodInvocationHandlerProvider;
 
 import org.glassfish.hk2.api.ServiceLocator;
-import org.glassfish.hk2.utilities.binding.AbstractBinder;
 
 import jersey.repackaged.com.google.common.base.Function;
 import jersey.repackaged.com.google.common.collect.Lists;
@@ -183,17 +181,8 @@ public class ResourceMethodInvoker implements Endpoint, ResourceInfo {
 
         // Get instances of providers.
         final Set<Class<?>> providerClasses = componentBag.getClasses(ComponentBag.EXCLUDE_META_PROVIDERS);
-        if (!providerClasses.isEmpty()) {
-            locator = Injections.createLocator(locator, new AbstractBinder() {
-                @Override
-                protected void configure() {
-                    bind(config).to(Configuration.class);
-                }
-            });
-
-            for (final Class<?> providerClass : providerClasses) {
-                providers.add(locator.createAndInitialize(providerClass));
-            }
+        for (final Class<?> providerClass : providerClasses) {
+            providers.add(locator.createAndInitialize(providerClass));
         }
 
         final List<RankedProvider<ReaderInterceptor>> _readerInterceptors = Lists.newLinkedList();
